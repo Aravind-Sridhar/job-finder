@@ -571,7 +571,7 @@ async fn groq_search(g: &Groq, query: &str, today: &str, max_age: i64) -> Result
 Today is TODAY. Only include jobs POSTED IN THE LAST MAXAGE DAYS; skip anything older or with no sign of being recent. \
 Only include jobs you actually found in the search results, with the exact URL of the job posting. Never invent jobs, links or emails. \
 Results can be job pages on portals OR hiring posts by HR / recruiters (for example LinkedIn posts with #hiring). \
-For remote job sites, only include roles open to candidates in India or worldwide (skip US-only / EU-only). \
+For remote job sites, only include roles open to candidates in India, Singapore or worldwide (skip US-only / EU-only). \
 For a hiring post: title = the role being hired, company = the hiring company, url = the post's URL, contact_email = the email written in the post. \
 Your final answer must be ONLY this JSON, with no other text: {\"jobs\":[{\"title\":\"\",\"company\":\"\",\"location\":\"\",\"url\":\"\",\"posted\":\"posting date as YYYY-MM-DD, or the page's text like 3 days ago\",\
 \"salary\":\"if shown, else empty\",\"contact_email\":\"recruiter email only if it is written in the posting, else empty\",\
