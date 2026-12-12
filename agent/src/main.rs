@@ -86,7 +86,7 @@ struct Job {
     #[serde(default)]
     summary: String,
     #[serde(default)]
-    salary: String,
+    salary: String,https://github.com/Aravind-Sridhar/job-finder
     #[serde(default)]
     score: i64,
     #[serde(default)]
@@ -274,9 +274,11 @@ fn keyword_score(p: &Profile, j: &mut Job) {
         .captures(&text)
     {
         let min: u32 = c[1].parse().unwrap_or(0);
-        if (7.0..=p.experience_years).contains(&(min as f32)) {
+        let min = min as f32;
+        let exp = p.experience_years;
+        if ((exp - 2.0).max(0.0)..=(exp + 1.5)).contains(&min) {
             score += 10;
-        } else if min < 4 {
+        } else if min < (exp - 4.0).max(1.0) || min > exp + 3.0 {
             score -= 15;
         }
     }
