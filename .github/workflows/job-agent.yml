@@ -9,6 +9,9 @@ on:
   schedule:
     - cron: "41 4-17 * * *"   # 10:11 AM – 11:11 PM IST, every hour
   workflow_dispatch:          # Run workflow button: always runs
+  push:
+    branches: [main]
+    paths: ["profile.json", "site/**", "agent/**"]
 
 permissions:
   contents: read
@@ -47,7 +50,7 @@ jobs:
           SLOT=$(slot_of "$(TZ=Asia/Kolkata date +%H)")
           echo "IST now: $(TZ=Asia/Kolkata date '+%F %H:%M')  slot: ${SLOT:-none}"
 
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" != "schedule" ]; then
             echo "Manual run – running now"
             echo "slot=${SLOT:-0}" >> "$GITHUB_OUTPUT"
             echo "run=true" >> "$GITHUB_OUTPUT"
