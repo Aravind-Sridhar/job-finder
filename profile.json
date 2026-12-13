@@ -31,7 +31,25 @@
     "site:jobstreet.com.sg AI engineer LLM RAG"
   ],
   "searches_per_run": 2,
-  "alert_feeds": [],
+  "alert_feeds": [
+    "https://www.google.com/alerts/feeds/03682533785934300034/11737143897398414749"
+  ],
+  "workday_sites": [
+    { "company": "Novartis", "url": "https://novartis.wd3.myworkdayjobs.com/Novartis_Careers" },
+    { "company": "GSK", "url": "https://gsk.wd5.myworkdayjobs.com/GSKCareers" },
+    { "company": "Pfizer", "url": "https://pfizer.wd1.myworkdayjobs.com/PfizerCareers" },
+    { "company": "Bristol Myers Squibb", "url": "https://bristolmyerssquibb.wd5.myworkdayjobs.com/BMS" },
+    { "company": "Sanofi", "url": "https://sanofi.wd3.myworkdayjobs.com/SanofiCareers" },
+    { "company": "Medtronic", "url": "https://medtronic.wd1.myworkdayjobs.com/MedtronicCareers" },
+    { "company": "Philips", "url": "https://philips.wd3.myworkdayjobs.com/jobs-and-careers" },
+    { "company": "Thermo Fisher", "url": "https://thermofisher.wd5.myworkdayjobs.com/ThermoFisherCareers" },
+    { "company": "Abbott", "url": "https://abbott.wd5.myworkdayjobs.com/abbottcareers" },
+    { "company": "Elevance Health", "url": "https://elevancehealth.wd1.myworkdayjobs.com/ANT" },
+    { "company": "NVIDIA", "url": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite" },
+    { "company": "Adobe", "url": "https://adobe.wd5.myworkdayjobs.com/external_experienced" },
+    { "company": "Salesforce", "url": "https://salesforce.wd12.myworkdayjobs.com/External_Career_Site" }
+  ],
+  "workday_searches": ["machine learning", "generative ai", "llm"],
   "core_skills": ["python", "pytorch", "tensorflow", "scikit-learn", "xgboost", "machine learning", "deep learning", "computer vision", "opencv", "yolo", "mlops", "docker", "kubernetes", "fastapi", "aws", "gcp", "sql", "snowflake"],
   "ai_skills": ["llm", "rag", "generative ai", "genai", "gen ai", "langchain", "langgraph", "fine-tuning", "qlora", "dspy", "embeddings", "hugging face", "faiss", "vector", "agentic", "prompt engineering"],
   "good_titles": ["senior", "ai engineer", "ml engineer", "machine learning engineer", "genai", "generative ai", "llm", "applied scientist", "member of technical staff"],

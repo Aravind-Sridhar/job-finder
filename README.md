@@ -37,7 +37,7 @@ You apply yourself – the agent never logs in to any site or applies for you.
 | `.github/workflows/job-agent.yml` | Hourly check → runs the agent once per time slot, then deploys |
 
 ## Change what it searches for
-Edit `profile.json` → `searches`. Each run uses `searches_per_run` lines (default 2) and moves on to the next lines in the following run, so all 16 lines are covered every 2 days while staying inside Groq's free daily tokens. Write them like Google searches, e.g. `site:naukri.com .NET technical lead Hyderabad`.
+Edit `profile.json` → `searches`. Each run uses `searches_per_run` lines (default 2) and moves on to the next lines in the following run, so the whole list is covered every few days while staying inside Groq's free daily tokens. Write them like Google searches, e.g. `site:naukri.com .NET technical lead Hyderabad`.
 
 ## How the schedule works
 GitHub often runs cron jobs late or skips them. So the workflow checks **every hour from 10:11 AM to 11:11 PM IST**. Each check reads the run log in your live `jobs.json` and runs the agent only if the current slot hasn't run yet today:
@@ -57,6 +57,7 @@ If GitHub drops one trigger, the next hour catches up. A skipped check takes a f
 - **Google Alerts** (free, uses no AI tokens), see below.
 - **Remote job sites** (open to India): Wellfound, Turing, Uplers, Arc.dev, We Work Remotely, Himalayas and RemoteOK. One of these is searched each day in the 8 PM run, as a third search. Any search line containing `remote` (and not `linkedin`) goes into this group.
 - **Remotive** remote jobs (free API, every run).
+- **Company career sites on Workday** (free, uses no AI tokens), see below.
 
 **Every run includes a LinkedIn search** (LinkedIn Jobs or HR hiring posts) plus one other portal. Lines containing `linkedin` take turns on their own, and the other portals take turns separately.
 
@@ -82,6 +83,18 @@ Add as many alerts as you like. Good ones:
 - `"LangChain" jobs Hyderabad`
 
 (Google Jobs, the job box in Google search, has no free feed, so Google Alerts is the free way to get Google results.)
+
+## Company career sites (Workday)
+Many large employers (pharma, health tech, big tech) post jobs on Workday sites like `https://novartis.wd3.myworkdayjobs.com/Novartis_Careers`. Every run, the agent searches each site in `workday_sites` for each keyword in `workday_searches`. It keeps jobs in your `good_locations` posted within `max_post_age_days`, then opens each new one to read its full description for scoring.
+
+```json
+"workday_sites": [
+  { "company": "Novartis", "url": "https://novartis.wd3.myworkdayjobs.com/Novartis_Careers" }
+],
+"workday_searches": ["machine learning", "generative ai", "llm"],
+"workday_max_details_per_site": 12
+```
+To add a company, open its careers page. If the address is `something.wdN.myworkdayjobs.com/SiteName`, copy that address. Jobs already on the dashboard aren't opened again, so later runs send only a few requests per site.
 
 ## Only relevant jobs
 `require_skill_match: true` drops any job whose title and summary mention none of your `core_skills` or `ai_skills`. This removes results like building architects, interior designers, sales and writing jobs. Set it to `false` to keep everything.

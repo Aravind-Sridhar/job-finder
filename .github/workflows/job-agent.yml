@@ -96,6 +96,10 @@ jobs:
             agent/target
           key: rust-${{ runner.os }}-${{ hashFiles('agent/Cargo.lock') }}
 
+      # Fails fast with a clear error if the agent doesn't compile or a test breaks
+      - name: Test Rust job agent
+        run: cargo test --release --manifest-path agent/Cargo.toml
+
       - name: Run Rust job agent
         run: cargo run --release --manifest-path agent/Cargo.toml
         env:

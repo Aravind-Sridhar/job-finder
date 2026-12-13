@@ -39,6 +39,15 @@ struct Profile {
     /// RSS / Atom feeds, e.g. Google Alerts set to "Deliver to: RSS feed"
     #[serde(default)]
     alert_feeds: Vec<String>,
+    /// Company career sites on Workday (*.myworkdayjobs.com). Free, uses no AI tokens.
+    #[serde(default)]
+    workday_sites: Vec<WorkdaySite>,
+    /// Keywords searched on every Workday site
+    #[serde(default = "default_workday_searches")]
+    workday_searches: Vec<String>,
+    /// Most job detail pages to open per Workday site per run (keeps request counts polite)
+    #[serde(default = "default_workday_details")]
+    workday_max_details_per_site: usize,
     /// Starting value of the dashboard's Min score slider
     #[serde(default = "default_min_score")]
     dashboard_min_score: i64,
@@ -57,6 +66,23 @@ struct Profile {
     max_post_age_days: i64,
 }
 
+#[derive(Deserialize, Clone)]
+struct WorkdaySite {
+    /// Shown on the dashboard; taken from the URL when left out
+    #[serde(default)]
+    company: String,
+    /// The careers page, e.g. https://novartis.wd3.myworkdayjobs.com/Novartis_Careers
+    url: String,
+}
+
+fn default_workday_searches() -> Vec<String> {
+    vec!["machine learning".into(), "generative ai".into(), "llm".into()]
+}
+
+fn default_workday_details() -> usize {
+    12
+}
+
 fn default_true() -> bool {
     true
 }
@@ -66,7 +92,7 @@ fn default_min_score() -> i64 {
 }
 
 fn default_max_post_age() -> i64 {
-    7
+    10
 }
 
 fn default_searches_per_run() -> usize {
@@ -86,7 +112,7 @@ struct Job {
     #[serde(default)]
     summary: String,
     #[serde(default)]
-    salary: String,https://github.com/Aravind-Sridhar/job-finder
+    salary: String,
     #[serde(default)]
     score: i64,
     #[serde(default)]
@@ -282,7 +308,8 @@ fn keyword_score(p: &Profile, j: &mut Job) {
             score -= 15;
         }
     }
-    if p.exclude.iter().any(|x| text.contains(x.as_str())) {
+    // Whole words only: "intern" must not hit "international" or "internal"
+    if p.exclude.iter().any(|x| has_word(&text, &x.to_lowercase())) {
         score -= 50;
     }
     let matched: Vec<String> = core.iter().chain(ai.iter()).map(|s| s.to_string()).collect();
@@ -702,6 +729,121 @@ async fn alert_feeds(http: &reqwest::Client, p: &Profile) -> Vec<Job> {
     out
 }
 
+/// "https://novartis.wd3.myworkdayjobs.com/en-US/Novartis_Careers/..." → (base URL, tenant, site)
+fn workday_parts(url: &str) -> Option<(String, String, String)> {
+    let re = Regex::new(r"(?i)^(https://([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com)/(?:[a-z]{2}-[a-z]{2}/)?([^/?#]+)").unwrap();
+    let c = re.captures(url.trim())?;
+    Some((c[1].to_lowercase(), c[2].to_lowercase(), c[3].to_string()))
+}
+
+/// Company career sites on Workday, through the public JSON API their careers pages use.
+/// Lists matching jobs, keeps those in your locations and age window, then opens each new one for its description.
+async fn workday(http: &reqwest::Client, p: &Profile, known: &HashSet<String>) -> Vec<Job> {
+    let mut out = vec![];
+    let multi_loc = Regex::new(r"^\d+ locations?$").unwrap();
+    let today = Utc::now().with_timezone(&Kolkata).date_naive();
+    // Whole words ("IN-INDIANAPOLIS" is not India); "Remote" only counts with an allowed region ("US, CA, Remote" doesn't)
+    let loc_ok = |text: &str| {
+        let t = text.to_lowercase();
+        let place = p.good_locations.iter().filter(|l| l.as_str() != "remote").any(|l| has_word(&t, l));
+        let remote = has_word(&t, "remote") && p.remote_allowed_locations.iter().any(|l| has_word(&t, l));
+        place || remote
+    };
+    for ws in &p.workday_sites {
+        let Some((base, tenant, site)) = workday_parts(&ws.url) else {
+            println!("  Workday: can't read {} (expected https://NAME.wdN.myworkdayjobs.com/SITE)", ws.url);
+            continue;
+        };
+        let company = if ws.company.trim().is_empty() {
+            let mut c = tenant.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        } else {
+            ws.company.trim().to_string()
+        };
+        let api = format!("{base}/wday/cxs/{tenant}/{site}");
+        let req = |b: reqwest::RequestBuilder| {
+            b.header("Accept", "application/json")
+                .header("Origin", base.as_str())
+                .header("Referer", format!("{base}/{site}"))
+                .timeout(StdDuration::from_secs(30))
+        };
+        // (path, title, location text, posted text) – one entry per posting across all keywords
+        let mut hits: Vec<(String, String, String, String)> = vec![];
+        let mut seen: HashSet<String> = HashSet::new();
+        for q in &p.workday_searches {
+            let body = json!({ "appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q });
+            let res = req(http.post(format!("{api}/jobs")).json(&body)).send().await;
+            tokio::time::sleep(StdDuration::from_millis(800)).await;
+            let v: Value = match res {
+                Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
+                Ok(r) => {
+                    println!("  Workday {company} \"{q}\": HTTP {}", r.status().as_u16());
+                    continue;
+                }
+                Err(e) => {
+                    println!("  Workday {company} \"{q}\": {e}");
+                    continue;
+                }
+            };
+            for j in v["jobPostings"].as_array().cloned().unwrap_or_default() {
+                let s = |k: &str| j[k].as_str().unwrap_or("").to_string();
+                let path = s("externalPath");
+                if path.is_empty() || !seen.insert(path.clone()) {
+                    continue;
+                }
+                let (loc, posted) = (s("locationsText"), s("postedOn"));
+                // "2 Locations" hides the cities: check those on the detail page
+                if !loc_ok(&loc) && !multi_loc.is_match(&loc.to_lowercase()) {
+                    continue;
+                }
+                if post_age_days(&posted, today).is_some_and(|a| a > p.max_post_age_days) {
+                    continue;
+                }
+                hits.push((path, s("title"), loc, posted));
+            }
+        }
+        let mut n = 0;
+        let mut details = 0;
+        for (path, title, loc, posted) in hits {
+            let url = format!("{base}/{site}{path}");
+            if known.contains(&job_id(&url)) {
+                continue; // already on the dashboard, no need to open it again
+            }
+            if details >= p.workday_max_details_per_site {
+                break;
+            }
+            details += 1;
+            let res = req(http.get(format!("{api}{path}"))).send().await;
+            tokio::time::sleep(StdDuration::from_millis(800)).await;
+            let Ok(res) = res else { continue };
+            let Ok(v) = res.json::<Value>().await else { continue };
+            let info = &v["jobPostingInfo"];
+            let mut locs = vec![info["location"].as_str().unwrap_or(&loc).to_string()];
+            for l in info["additionalLocations"].as_array().cloned().unwrap_or_default() {
+                if let Some(l) = l.as_str() {
+                    locs.push(l.to_string());
+                }
+            }
+            let location = locs.join(" · ");
+            if !loc_ok(&location) {
+                continue;
+            }
+            let posted = info["startDate"].as_str().filter(|d| d.len() >= 10).map(String::from).unwrap_or(posted);
+            let summary: String = strip_html(info["jobDescription"].as_str().unwrap_or("")).chars().take(1500).collect();
+            let url = info["externalUrl"].as_str().filter(|u| u.starts_with("http")).map(String::from).unwrap_or(url);
+            // No recruiter email here: Workday descriptions only carry generic HR / accommodation addresses
+            push_job(&mut out, info["title"].as_str().unwrap_or(&title), &company, &location, &url, &posted, "", "", &summary);
+            if let Some(j) = out.last_mut() {
+                j.source = "Workday".into();
+                j.recruiter_email.clear();
+            }
+            n += 1;
+        }
+        println!("  Workday {company}: {n} new jobs in your locations");
+    }
+    out
+}
+
 async fn remotive(http: &reqwest::Client, p: &Profile) -> Vec<Job> {
     let base = env("REMOTIVE_URL").unwrap_or_else(|| "https://remotive.com/api/remote-jobs".into());
     let mut out = vec![];
@@ -806,16 +948,17 @@ fn next_runs_ist() -> Vec<String> {
     vec!["10:00 AM".into(), "1:00 PM".into(), "4:00 PM".into(), "8:00 PM".into()]
 }
 
-/// Which quarter of the search list to use: 10 AM → 0, 1 PM → 1, 4 PM → 2, 8 PM → 3
+/// Which quarter of the search list to use (same windows as the workflow):
+/// before 1 PM → 0, 1–3:59 PM → 1, 4–7:59 PM → 2, 8 PM onwards → 3
 fn current_slot() -> usize {
-    if let Some(s) = env("SLOT").and_then(|v| v.parse().ok()) {
-        return s;
+    if let Some(s) = env("SLOT").and_then(|v| v.parse::<usize>().ok()) {
+        return s.min(3);
     }
     let h = Utc::now().with_timezone(&Kolkata).hour();
     match h {
-        0..=11 => 0,
-        12..=14 => 1,
-        15..=17 => 2,
+        0..=12 => 0,
+        13..=15 => 1,
+        16..=19 => 2,
         _ => 3,
     }
 }
@@ -937,6 +1080,12 @@ async fn main() -> Result<()> {
     let rem = remotive(&http, &p).await;
     println!("Remotive: {} jobs", rem.len());
     found.extend(rem);
+    if !p.workday_sites.is_empty() {
+        let known: HashSet<String> = db.jobs.iter().map(|j| j.id.clone()).collect();
+        let wd = workday(&http, &p, &known).await;
+        println!("Workday career sites: {} jobs", wd.len());
+        found.extend(wd);
+    }
     if !p.alert_feeds.is_empty() {
         let fe = alert_feeds(&http, &p).await;
         println!("Alert feeds: {} items", fe.len());
@@ -1116,6 +1265,30 @@ mod tests {
         assert_eq!(scrub_phone("Sandeep | Phone: +91 90000 12345 | me@x.com"), "Sandeep | me@x.com");
         assert_eq!(scrub_phone("Sandeep, 9000012345, me@x.com"), "Sandeep, me@x.com");
         assert_eq!(scrub_phone("10+ years, 2026 budget 500000"), "10+ years, 2026 budget 500000");
+    }
+    #[test]
+    fn whole_word_exclude() {
+        let text = "senior ml engineer, international team, internal tools";
+        assert!(!has_word(text, "intern"));
+        assert!(has_word("ml intern wanted", "intern"));
+        assert!(has_word("needs 10+ years", "10+ years"));
+    }
+    #[test]
+    fn workday_urls() {
+        assert_eq!(
+            workday_parts("https://novartis.wd3.myworkdayjobs.com/en-US/Novartis_Careers/job/x"),
+            Some(("https://novartis.wd3.myworkdayjobs.com".into(), "novartis".into(), "Novartis_Careers".into()))
+        );
+        assert_eq!(
+            workday_parts("https://gsk.wd5.myworkdayjobs.com/GSKCareers"),
+            Some(("https://gsk.wd5.myworkdayjobs.com".into(), "gsk".into(), "GSKCareers".into()))
+        );
+        assert_eq!(workday_parts("https://example.com/careers"), None);
+        let today = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        assert_eq!(post_age_days("Posted 18 Days Ago", today), Some(18));
+        assert_eq!(post_age_days("Posted 30+ Days Ago", today), Some(30));
+        assert_eq!(post_age_days("Posted Today", today), Some(0));
+        assert_eq!(post_age_days("Posted Yesterday", today), Some(1));
     }
     #[test]
     fn titles() {
