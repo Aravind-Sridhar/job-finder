@@ -501,7 +501,15 @@ fn tidy_title(title: &str, company: &str) -> (String, String) {
     if let Some(c) = Regex::new(r"^(.+?) hiring (.+?) Job in .+$").unwrap().captures(t) {
         return (c[2].to_string(), c[1].to_string());
     }
-    let t = Regex::new(r"\s*[|–-]\s*(LinkedIn|Naukri\.com|Naukri|Indeed|Glassdoor|Instahyre|Foundit|Shine\.com|TimesJobs|Cutshort)\s*$")
+    // LinkedIn job pages as Google shows them:
+    // "ML Engineer at EazyML — India | LinkedIn Jobs", "MLOps Engineer at Irth — India - Jobs - LinkedIn"
+    // (Google often cuts the "| LinkedIn" ending off, so only the long dash before the location is required)
+    if let Some(c) = Regex::new(r"^(.+) at (.+?) [—–] [^—–]+$").unwrap().captures(t) {
+        if !c[2].contains(" at ") {
+            return (c[1].trim().to_string(), c[2].trim().to_string());
+        }
+    }
+    let t = Regex::new(r"\s*[|–-]\s*(LinkedIn|Naukri\.com|Naukri|Indeed|Glassdoor|Instahyre|Foundit|foundit|Shine\.com|TimesJobs|Cutshort|Jooble|SimplyHired)\s*$")
         .unwrap()
         .replace(t, "")
         .to_string();
@@ -680,6 +688,13 @@ fn xml_tag(block: &str, tag: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Search-result pages ("Python Jobs – 135 Open Jobs Today", ".../search?q=...") are lists, not one job
+fn is_listing_page(title: &str, url: &str) -> bool {
+    let u = url.to_lowercase();
+    ["/search?", "/search/", "/jobs?q=", "/jobs/search", "/q-"].iter().any(|k| u.contains(k))
+        || Regex::new(r"(?i)\b\d[\d,]*\+?\s+(open\s+)?(jobs|vacancies|openings)\b|^.{0,60}\bjobs in\b").unwrap().is_match(title)
+}
+
 /// RSS / Atom feeds (Google Alerts → "Deliver to: RSS feed", or any job RSS). Free, uses no AI tokens.
 async fn alert_feeds(http: &reqwest::Client, p: &Profile) -> Vec<Job> {
     let mut out = vec![];
@@ -714,6 +729,9 @@ async fn alert_feeds(http: &reqwest::Client, p: &Profile) -> Vec<Job> {
                 .or_else(|_| chrono::DateTime::parse_from_rfc3339(date_txt.trim()))
                 .map(|d| d.with_timezone(&Kolkata).format("%Y-%m-%d").to_string())
                 .unwrap_or_default();
+            if is_listing_page(&title, &link) {
+                continue;
+            }
             let before = out.len();
             push_job(&mut out, &title, "", "", &link, &posted, "", "", &summary);
             if out.len() > before {
@@ -1295,5 +1313,21 @@ mod tests {
         assert_eq!(tidy_title("Tech Lead - .NET job at StarRez - Instahyre", ""), ("Tech Lead - .NET".into(), "StarRez".into()));
         assert_eq!(tidy_title("Optum hiring Senior Full Stack Engineer (Core .Net) Job in Hyderābād", ""), ("Senior Full Stack Engineer (Core .Net)".into(), "Optum".into()));
         assert_eq!(tidy_title(".NET Lead - Coforge | Naukri.com", "Coforge").0, ".NET Lead - Coforge");
+        assert_eq!(
+            tidy_title("Senior Agentic AI Engineer – GenAI, LLM, RAG at EazyML — India | LinkedIn Jobs", ""),
+            ("Senior Agentic AI Engineer – GenAI, LLM, RAG".into(), "EazyML".into())
+        );
+        assert_eq!(tidy_title("MLOps / LLMOps Engineer at Irth — India - Jobs - LinkedIn", ""), ("MLOps / LLMOps Engineer".into(), "Irth".into()));
+        assert_eq!(
+            tidy_title("ML Engineer (Retail Media DS) at ThreatXIntel — Chennai, Tamil Nadu, India", ""),
+            ("ML Engineer (Retail Media DS)".into(), "ThreatXIntel".into())
+        );
+        assert_eq!(
+            tidy_title("Senior AI/ ML Engineer at ciklum india – Chennai - Jooble", ""),
+            ("Senior AI/ ML Engineer".into(), "ciklum india".into())
+        );
+        assert!(is_listing_page("Chennai, Tamil Nadu Python pyspark Jobs – 135 Open Jobs Today | SimplyHired", "https://www.simplyhired.co.in/search?q=python"));
+        assert!(is_listing_page("ai/ml engineer jobs in guindy, chennai", "https://x.com/a"));
+        assert!(!is_listing_page("Senior Machine Learning Engineer - LLM, RAG", "https://www.jobleads.com/in/job/senior-ml"));
     }
 }
