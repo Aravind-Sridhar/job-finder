@@ -73,6 +73,9 @@ struct WorkdaySite {
     company: String,
     /// The careers page, e.g. https://novartis.wd3.myworkdayjobs.com/Novartis_Careers
     url: String,
+    /// Extra places accepted for this company only, on top of good_locations (e.g. ["netherlands"])
+    #[serde(default)]
+    locations: Vec<String>,
 }
 
 fn default_workday_searches() -> Vec<String> {
@@ -754,6 +757,48 @@ fn workday_parts(url: &str) -> Option<(String, String, String)> {
     Some((c[1].to_lowercase(), c[2].to_lowercase(), c[3].to_string()))
 }
 
+/// Collect (facet parameter, value id, value name) from Workday's facet tree
+fn workday_facet_values(facets: &Value, out: &mut Vec<(String, String, String)>) {
+    for f in facets.as_array().cloned().unwrap_or_default() {
+        let param = f["facetParameter"].as_str().unwrap_or("").to_string();
+        for v in f["values"].as_array().cloned().unwrap_or_default() {
+            if v["values"].is_array() {
+                // Group (e.g. "Locations") holding the real facet one level down
+                workday_facet_values(&json!([v]), out);
+            } else if let (Some(id), Some(name)) = (v["id"].as_str(), v["descriptor"].as_str()) {
+                out.push((param.clone(), id.to_string(), name.to_string()));
+            }
+        }
+    }
+}
+
+/// The location filter for your places: a country facet if the site has one ("Country": India),
+/// otherwise its location list ("locations": "India - Chennai", "Bengaluru"…). None when nothing matches.
+fn workday_location_filter(facets: &Value, places: &[String]) -> Option<Value> {
+    let mut vals = vec![];
+    workday_facet_values(facets, &mut vals);
+    let mut by_param: Vec<(String, Vec<String>)> = vec![];
+    for (param, id, name) in vals {
+        let p = param.to_lowercase();
+        if !(p.contains("country") || p.contains("location")) {
+            continue;
+        }
+        let n = name.to_lowercase();
+        if !places.iter().any(|pl| has_word(&n, pl)) {
+            continue;
+        }
+        match by_param.iter_mut().find(|(k, _)| *k == param) {
+            Some((_, ids)) => ids.push(id),
+            None => by_param.push((param, vec![id])),
+        }
+    }
+    let pick = by_param
+        .iter()
+        .find(|(k, _)| k.to_lowercase().contains("country"))
+        .or_else(|| by_param.iter().max_by_key(|(_, ids)| ids.len()))?;
+    Some(json!({ pick.0.clone(): pick.1 }))
+}
+
 /// Company career sites on Workday, through the public JSON API their careers pages use.
 /// Lists matching jobs, keeps those in your locations and age window, then opens each new one for its description.
 async fn workday(http: &reqwest::Client, p: &Profile, known: &HashSet<String>) -> Vec<Job> {
@@ -761,9 +806,9 @@ async fn workday(http: &reqwest::Client, p: &Profile, known: &HashSet<String>) -
     let multi_loc = Regex::new(r"^\d+ locations?$").unwrap();
     let today = Utc::now().with_timezone(&Kolkata).date_naive();
     // Whole words ("IN-INDIANAPOLIS" is not India); "Remote" only counts with an allowed region ("US, CA, Remote" doesn't)
-    let loc_ok = |text: &str| {
+    let loc_ok = |text: &str, extra: &[String]| {
         let t = text.to_lowercase();
-        let place = p.good_locations.iter().filter(|l| l.as_str() != "remote").any(|l| has_word(&t, l));
+        let place = p.good_locations.iter().chain(extra.iter()).filter(|l| l.as_str() != "remote").any(|l| has_word(&t, &l.to_lowercase()));
         let remote = has_word(&t, "remote") && p.remote_allowed_locations.iter().any(|l| has_word(&t, l));
         place || remote
     };
@@ -785,11 +830,31 @@ async fn workday(http: &reqwest::Client, p: &Profile, known: &HashSet<String>) -
                 .header("Referer", format!("{base}/{site}"))
                 .timeout(StdDuration::from_secs(30))
         };
+        // Big employers list thousands of jobs worldwide: filter to your countries/cities first,
+        // so India and Singapore roles aren't pushed out of the top 20 by US and Europe
+        let places: Vec<String> = p
+            .good_locations
+            .iter()
+            .chain(ws.locations.iter())
+            .filter(|l| l.as_str() != "remote")
+            .map(|l| l.to_lowercase())
+            .collect();
+        let probe = json!({ "appliedFacets": {}, "limit": 1, "offset": 0, "searchText": "" });
+        let facets: Value = match req(http.post(format!("{api}/jobs")).json(&probe)).send().await {
+            Ok(r) if r.status().is_success() => r.json::<Value>().await.map(|v| v["facets"].clone()).unwrap_or_default(),
+            _ => Value::Null,
+        };
+        tokio::time::sleep(StdDuration::from_millis(800)).await;
+        let filter = workday_location_filter(&facets, &places).unwrap_or_else(|| json!({}));
+        if filter.as_object().is_some_and(|o| !o.is_empty()) {
+            let (k, v) = filter.as_object().unwrap().iter().next().unwrap();
+            println!("  Workday {company}: filtering by {k} ({} values)", v.as_array().map_or(0, |a| a.len()));
+        }
         // (path, title, location text, posted text) – one entry per posting across all keywords
         let mut hits: Vec<(String, String, String, String)> = vec![];
         let mut seen: HashSet<String> = HashSet::new();
         for q in &p.workday_searches {
-            let body = json!({ "appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q });
+            let body = json!({ "appliedFacets": filter, "limit": 20, "offset": 0, "searchText": q });
             let res = req(http.post(format!("{api}/jobs")).json(&body)).send().await;
             tokio::time::sleep(StdDuration::from_millis(800)).await;
             let v: Value = match res {
@@ -811,7 +876,7 @@ async fn workday(http: &reqwest::Client, p: &Profile, known: &HashSet<String>) -
                 }
                 let (loc, posted) = (s("locationsText"), s("postedOn"));
                 // "2 Locations" hides the cities: check those on the detail page
-                if !loc_ok(&loc) && !multi_loc.is_match(&loc.to_lowercase()) {
+                if !loc_ok(&loc, &ws.locations) && !multi_loc.is_match(&loc.to_lowercase()) {
                     continue;
                 }
                 if post_age_days(&posted, today).is_some_and(|a| a > p.max_post_age_days) {
@@ -843,7 +908,7 @@ async fn workday(http: &reqwest::Client, p: &Profile, known: &HashSet<String>) -
                 }
             }
             let location = locs.join(" · ");
-            if !loc_ok(&location) {
+            if !loc_ok(&location, &ws.locations) {
                 continue;
             }
             let posted = info["startDate"].as_str().filter(|d| d.len() >= 10).map(String::from).unwrap_or(posted);
@@ -1307,6 +1372,26 @@ mod tests {
         assert_eq!(post_age_days("Posted 30+ Days Ago", today), Some(30));
         assert_eq!(post_age_days("Posted Today", today), Some(0));
         assert_eq!(post_age_days("Posted Yesterday", today), Some(1));
+    }
+    #[test]
+    fn workday_filters() {
+        let places: Vec<String> = vec!["india".into(), "chennai".into(), "singapore".into()];
+        // Country facet wins over city list
+        let f = json!([
+            {"facetParameter": "locations", "values": [{"id": "c1", "descriptor": "India - Chennai"}, {"id": "u1", "descriptor": "US - Boston"}]},
+            {"facetParameter": "Location_Country", "values": [{"id": "in", "descriptor": "India"}, {"id": "sg", "descriptor": "Singapore"}, {"id": "us", "descriptor": "United States of America"}]}
+        ]);
+        assert_eq!(workday_location_filter(&f, &places), Some(json!({"Location_Country": ["in", "sg"]})));
+        // AstraZeneca style: city list nested under a group
+        let f = json!([
+            {"facetParameter": "timeType", "values": [{"id": "ft", "descriptor": "Full time"}]},
+            {"facetParameter": "locationMainGroup", "values": [{"facetParameter": "locations", "values": [
+                {"id": "c1", "descriptor": "India - Chennai"}, {"id": "u1", "descriptor": "US - Gaithersburg"}]}]}
+        ]);
+        assert_eq!(workday_location_filter(&f, &places), Some(json!({"locations": ["c1"]})));
+        // "Indianapolis" is not India
+        let f = json!([{"facetParameter": "locations", "values": [{"id": "x", "descriptor": "IN-INDIANAPOLIS"}]}]);
+        assert_eq!(workday_location_filter(&f, &places), None);
     }
     #[test]
     fn titles() {
