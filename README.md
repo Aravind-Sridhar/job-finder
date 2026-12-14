@@ -40,16 +40,16 @@ You apply yourself – the agent never logs in to any site or applies for you.
 Edit `profile.json` → `searches`. Each run uses `searches_per_run` lines (default 2) and moves on to the next lines in the following run, so the whole list is covered every few days while staying inside Groq's free daily tokens. Write them like Google searches, e.g. `site:naukri.com .NET technical lead Hyderabad`.
 
 ## How the schedule works
-GitHub often runs cron jobs late or skips them. So the workflow checks **every hour from 10:11 AM to 11:11 PM IST**. Each check reads the run log in your live `jobs.json` and runs the agent only if the current slot hasn't run yet today:
+GitHub often runs cron jobs hours late or drops them. So the workflow checks **every hour, day and night** (at :11 past the hour IST). Each check reads the run log in your live `jobs.json` and runs the agent only if the current slot hasn't run yet today:
 
 | Slot | IST window |
 |---|---|
-| 0 | 10:00 AM – 12:59 PM |
+| 0 | midnight – 12:59 PM (a delayed late-night trigger counts as the morning run) |
 | 1 | 1:00 PM – 3:59 PM |
 | 2 | 4:00 PM – 7:59 PM |
 | 3 | 8:00 PM – 11:59 PM |
 
-If GitHub drops one trigger, the next hour catches up. A skipped check takes a few seconds. **Run workflow** always runs, and counts as that slot's run.
+If GitHub drops one trigger, the next hour catches up. A skipped check takes a few seconds. **Run workflow** and pushes to `profile.json`, `site/` or `agent/` always run, and count as that slot's run.
 
 ## Where jobs come from
 - **Job portals** (Groq web search): LinkedIn Jobs, Naukri, Foundit (Monster India), Indeed, Shine, TimesJobs, Instahyre, Glassdoor, Hirist, iimjobs, Cutshort and company career pages.
