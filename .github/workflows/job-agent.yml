@@ -5,11 +5,17 @@ name: Job Agent
 #   midnight – 12:59 PM IST → slot 0     1 PM – 3:59 PM → slot 1
 #   4 PM – 7:59 PM IST      → slot 2     8 PM – 11:59 PM → slot 3
 # A late-night trigger counts as the morning run. If one is dropped, the next hour catches up.
-# Skipped checks take a few seconds.
+# Skipped checks take a few seconds. Triggers from cron-job.org / the Run workflow button skip a
+# slot that already ran too; tick "force" on the Run workflow button to run anyway. Pushes always run.
 on:
   schedule:
     - cron: "41 * * * *"      # every hour (:11 past the hour IST)
-  workflow_dispatch:          # Run workflow button: always runs
+  workflow_dispatch:          # cron-job.org trigger + Run workflow button: skip a slot already done
+    inputs:
+      force:
+        description: "Run even if this time slot already ran today"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ["profile.json", "site/**", "agent/**"]
@@ -51,8 +57,8 @@ jobs:
           SLOT=$(slot_of "$(TZ=Asia/Kolkata date +%H)")
           echo "IST now: $(TZ=Asia/Kolkata date '+%F %H:%M')  slot: ${SLOT:-none}"
 
-          if [ "${{ github.event_name }}" != "schedule" ]; then
-            echo "Manual run – running now"
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.force }}" = "true" ]; then
+            echo "${{ github.event_name }} (forced) – running now"
             echo "slot=$SLOT" >> "$GITHUB_OUTPUT"
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0

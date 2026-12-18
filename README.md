@@ -49,7 +49,7 @@ GitHub often runs cron jobs hours late or drops them. So the workflow checks **e
 | 2 | 4:00 PM – 7:59 PM |
 | 3 | 8:00 PM – 11:59 PM |
 
-If GitHub drops one trigger, the next hour catches up. A skipped check takes a few seconds. **Run workflow** and pushes to `profile.json`, `site/` or `agent/` always run, and count as that slot's run.
+If GitHub drops one trigger, the next hour catches up. A skipped check takes a few seconds. Pushes to `profile.json`, `site/` or `agent/` always run, and count as that slot's run. **Run workflow** (and external triggers such as cron-job.org) skip a slot that already ran today; tick **force** to run anyway.
 
 ## Where jobs come from
 - **Job portals** (Groq web search): LinkedIn Jobs, Naukri, Foundit (Monster India), Indeed, Shine, TimesJobs, Instahyre, Glassdoor, Hirist, iimjobs, Cutshort and company career pages.
