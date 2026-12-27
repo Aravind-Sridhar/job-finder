@@ -68,7 +68,11 @@
     { "company": "MSD", "url": "https://msd.wd5.myworkdayjobs.com/SearchJobs" },
     { "company": "KLA", "url": "https://kla.wd1.myworkdayjobs.com/Search" },
     { "company": "Siemens Healthineers", "url": "https://onehealthineers.wd3.myworkdayjobs.com/SHSJB" },
-    { "company": "AstraZeneca", "url": "https://astrazeneca.wd3.myworkdayjobs.com/Careers" }
+    { "company": "AstraZeneca", "url": "https://astrazeneca.wd3.myworkdayjobs.com/Careers" },
+    { "company": "Roche", "url": "https://roche.wd3.myworkdayjobs.com/roche-ext" },
+    { "company": "SEI", "url": "https://seic.wd1.myworkdayjobs.com/SEI_Global_Services" },
+    { "company": "Guidehouse", "url": "https://guidehouse.wd1.myworkdayjobs.com/External" },
+    { "company": "LPL Financial", "url": "https://lplfinancial.wd1.myworkdayjobs.com/India_Ext" }
   ],
   "workday_searches": ["machine learning", "data scientist", "generative ai", "llm"],
   "bcg": {
