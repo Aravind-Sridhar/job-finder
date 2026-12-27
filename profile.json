@@ -2,7 +2,7 @@
   "name": "Aravind S",
   "email": "aravindsri30@gmail.com",
   "experience_years": 3.5,
-  "summary": "AI/ML Engineer and IIT Kharagpur alumnus (M.Tech, Medical Imaging and Informatics) with 3.5 years building production AI in healthcare. Currently Member of Technical Staff, ML & AI at a US health-tech company: built an appeals prediction system end to end (Snowflake to production) automating ~200K appeals a month, and working on a medical coding correction system combining classical ML with RAG and LLMs, including QLoRA fine-tuning and DSPy prompt-optimization experiments. Previously at Adiuvo Diagnostics: computer vision (YOLO, OpenCV) taken to production, edge inference optimization that cut compute overhead ~80% and supported FDA 510(k) clearance, and LLM/RAG chatbot work with embeddings and reranking. MLOps on AWS and GCP. Targets: Senior ML Engineer, Senior Data Scientist, Senior AI Engineer and GenAI Engineer roles in Chennai, Bengaluru or Hyderabad (also Singapore or remote India/APAC).",
+  "summary": "AI/ML Engineer and IIT Kharagpur alumnus (M.Tech, Medical Imaging and Informatics) with 3.5 years building production AI in healthcare. Currently Member of Technical Staff, ML & AI at a US health-tech company: built an appeals prediction system end to end (Snowflake to production) automating ~200K appeals a month, and working on a medical coding correction system combining classical ML with RAG and LLMs, including QLoRA fine-tuning and DSPy prompt-optimization experiments. Previously at Adiuvo Diagnostics: computer vision (YOLO, OpenCV) taken to production, edge inference optimization that cut compute overhead ~80% and supported FDA 510(k) clearance, and LLM/RAG chatbot work with embeddings and reranking. MLOps on AWS and GCP. Targets: Senior ML Engineer, Senior Data Scientist, Senior AI Engineer and GenAI Engineer roles in Chennai, Bengaluru or Hyderabad (also Singapore, the Netherlands or remote India/APAC).",
   "searches": [
     "site:linkedin.com/jobs Senior AI Engineer GenAI Chennai",
     "site:linkedin.com/posts #hiring GenAI engineer Chennai",
@@ -32,7 +32,8 @@
     "site:linkedin.com/posts #hiring LLM engineer Singapore",
     "site:mycareersfuture.gov.sg machine learning engineer LLM",
     "site:sg.indeed.com senior machine learning engineer GenAI",
-    "site:jobstreet.com.sg AI engineer LLM RAG"
+    "site:jobstreet.com.sg AI engineer LLM RAG",
+    "site:iamexpat.nl/career/jobs-netherlands English AI engineer OR machine learning OR data scientist"
   ],
   "searches_per_run": 2,
   "alert_feeds": [
@@ -70,6 +71,11 @@
     { "company": "AstraZeneca", "url": "https://astrazeneca.wd3.myworkdayjobs.com/Careers" }
   ],
   "workday_searches": ["machine learning", "data scientist", "generative ai", "llm"],
+  "bcg": {
+    "places": ["amsterdam", "netherlands"],
+    "titles": ["ai", "genai", "data", "machine learning", "analytics"],
+    "skip_titles": ["internship", "visiting", "graduates", "erp", "sap", "blockchain"]
+  },
   "core_skills": ["python", "pytorch", "tensorflow", "scikit-learn", "xgboost", "machine learning", "deep learning", "computer vision", "opencv", "yolo", "mlops", "docker", "kubernetes", "fastapi", "aws", "gcp", "sql", "snowflake"],
   "ai_skills": ["llm", "rag", "generative ai", "genai", "gen ai", "langchain", "langgraph", "fine-tuning", "qlora", "dspy", "embeddings", "hugging face", "faiss", "vector", "agentic", "prompt engineering"],
   "good_titles": ["senior", "data scientist", "ai engineer", "ml engineer", "machine learning engineer", "genai", "generative ai", "llm", "applied scientist", "member of technical staff"],

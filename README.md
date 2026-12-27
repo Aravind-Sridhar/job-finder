@@ -58,6 +58,7 @@ If GitHub drops one trigger, the next hour catches up. A skipped check takes a f
 - **Remote job sites** (open to India): Wellfound, Turing, Uplers, Arc.dev, We Work Remotely, Himalayas and RemoteOK. One of these is searched each day in the 8 PM run, as a third search. Any search line containing `remote` (and not `linkedin`) goes into this group.
 - **Remotive** remote jobs (free API, every run).
 - **Company career sites on Workday** (free, uses no AI tokens), see below.
+- **BCG's careers site** (free, uses no AI tokens to find jobs), see below.
 
 **Every run includes a LinkedIn search** (LinkedIn Jobs or HR hiring posts) plus one other portal. Lines containing `linkedin` take turns on their own, and the other portals take turns separately.
 
@@ -95,6 +96,21 @@ Many large employers (pharma, health tech, big tech) post jobs on Workday sites 
 "workday_max_details_per_site": 12
 ```
 To add a company, open its careers page. If the address is `something.wdN.myworkdayjobs.com/SiteName`, copy that address. Jobs already on the dashboard aren't opened again, so later runs send only a few requests per site.
+
+## BCG careers site
+Every run, the agent reads the public sitemap of careers.bcg.com, which lists all open jobs. It keeps a job when the link names one of your `places`, has one of your `titles` words and none of your `skip_titles` words, then opens each new one for its exact title, place and description.
+
+```json
+"bcg": {
+  "places": ["amsterdam", "netherlands"],
+  "titles": ["ai", "genai", "data", "machine learning", "analytics"],
+  "skip_titles": ["internship", "visiting", "graduates", "erp", "sap", "blockchain"]
+}
+```
+- BCG roles stay open for months, so `require_skill_match`, `max_post_age_days` and `keep_days` don't apply to them. A job is removed once it has been missing from the sitemap for more than 3 days. If the sitemap can't be read, no BCG job is removed.
+- They start at `dashboard_min_score`, so they show up even if the Groq quota runs out before the AI scores them.
+- A job whose link doesn't name the place is missed. To look in other countries, add places such as `"singapore"`.
+- `max_details` (default **12**) limits how many new job pages are opened per run. Remove the `bcg` block to switch this source off.
 
 ## Only relevant jobs
 `require_skill_match: true` drops any job whose title and summary mention none of your `core_skills` or `ai_skills`. This removes results like building architects, interior designers, sales and writing jobs. Set it to `false` to keep everything.

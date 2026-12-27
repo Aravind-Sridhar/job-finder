@@ -1,6 +1,7 @@
 //! Job Agent (Rust)
 //! 1. Groq web search across LinkedIn, Naukri, Indeed, Foundit, Instahyre, Glassdoor, Hirist and company sites
 //! 2. Free Remotive remote jobs
+//!    plus company career sites read directly: Workday sites and BCG
 //! 3. Merge with the previous run (from your live GitHub Pages site), drop dead links and old jobs
 //! 4. Score new jobs against your profile (keywords + Groq AI)
 //! 5. Write cover letters for the best new jobs
@@ -48,6 +49,9 @@ struct Profile {
     /// Most job detail pages to open per Workday site per run (keeps request counts polite)
     #[serde(default = "default_workday_details")]
     workday_max_details_per_site: usize,
+    /// BCG's careers site. Free, uses no AI tokens to find jobs. Leave out to switch it off.
+    #[serde(default)]
+    bcg: Option<BcgConfig>,
     /// Starting value of the dashboard's Min score slider
     #[serde(default = "default_min_score")]
     dashboard_min_score: i64,
@@ -76,6 +80,27 @@ struct WorkdaySite {
     /// Extra places accepted for this company only, on top of good_locations (e.g. ["netherlands"])
     #[serde(default)]
     locations: Vec<String>,
+}
+
+/// BCG lists every open job in its public sitemap: the job link holds the title and usually the place
+#[derive(Deserialize, Clone)]
+struct BcgConfig {
+    #[serde(default = "default_bcg_sitemap")]
+    sitemap: String,
+    /// Keep jobs whose link names one of these places, e.g. ["amsterdam", "netherlands"]
+    places: Vec<String>,
+    /// ...and whose title has one of these words
+    titles: Vec<String>,
+    /// ...and none of these
+    #[serde(default)]
+    skip_titles: Vec<String>,
+    /// Most new job pages to open per run; the rest are picked up by the next run
+    #[serde(default = "default_workday_details")]
+    max_details: usize,
+}
+
+fn default_bcg_sitemap() -> String {
+    "https://careers.bcg.com/global/en/sitemap_index.xml".into()
 }
 
 fn default_workday_searches() -> Vec<String> {
@@ -927,6 +952,179 @@ async fn workday(http: &reqwest::Client, p: &Profile, known: &HashSet<String>) -
     out
 }
 
+/// Source name for jobs read from BCG's careers site
+const BCG: &str = "BCG";
+/// A BCG job leaves the dashboard once it has been missing from the sitemap for more than this many days
+const BCG_GRACE_DAYS: i64 = 3;
+
+fn sitemap_locs(xml: &str) -> Vec<String> {
+    Regex::new(r"<loc>\s*([^<]+?)\s*</loc>")
+        .unwrap()
+        .captures_iter(xml)
+        .map(|c| c[1].replace("&amp;", "&"))
+        .collect()
+}
+
+/// ".../job/52234/AI-Tech-Consultant-Amsterdam-BCG-Platinion" → "AI Tech Consultant Amsterdam BCG Platinion"
+fn bcg_slug_title(url: &str) -> Option<String> {
+    let c = Regex::new(r"/job/\d+/([^/?#]+)").unwrap().captures(url)?;
+    let words = pct_decode(&c[1]).replace('-', " ");
+    Some(words.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+fn bcg_wanted(url: &str, cfg: &BcgConfig) -> bool {
+    let Some(title) = bcg_slug_title(url) else { return false };
+    let t = title.to_lowercase();
+    let any = |words: &[String]| words.iter().any(|w| has_word(&t, &w.to_lowercase()));
+    any(&cfg.places) && any(&cfg.titles) && !any(&cfg.skip_titles)
+}
+
+/// "AI Tech Consultant - Amsterdam | BCG Platinion" → ("AI Tech Consultant - Amsterdam", "BCG Platinion")
+fn bcg_company(title: &str) -> (String, String) {
+    match Regex::new(r"(?i)^(.+?)\s*[|–-]?\s*\b(BCG Platinion|BCG X)$").unwrap().captures(title.trim()) {
+        Some(c) => (c[1].trim().to_string(), c[2].to_string()),
+        None => (title.trim().to_string(), "BCG".into()),
+    }
+}
+
+/// Find `"description"` in schema.org JobPosting data, wherever it sits in the JSON
+fn job_posting_description(v: &Value) -> Option<String> {
+    match v {
+        Value::Array(a) => a.iter().find_map(job_posting_description),
+        Value::Object(o) if v["@type"] == "JobPosting" => o.get("description")?.as_str().map(String::from),
+        Value::Object(o) => o.values().find_map(job_posting_description),
+        _ => None,
+    }
+}
+
+/// The job text from a BCG job page: schema.org data if the page has it, else the page's own embedded
+/// data (`phApp.ddo = {...}`). None when neither is there.
+fn bcg_description(html: &str) -> Option<String> {
+    let ld = Regex::new(r#"(?s)<script[^>]*application/ld\+json[^>]*>(.*?)</script>"#).unwrap();
+    let from_ld = ld
+        .captures_iter(html)
+        .filter_map(|c| serde_json::from_str::<Value>(c[1].trim()).ok())
+        .find_map(|v| job_posting_description(&v));
+    let from_page = || {
+        let start = html.find("phApp.ddo")?;
+        let json = &html[start + html[start..].find('{')?..];
+        // Reads one JSON value and ignores the script that follows it
+        let v = serde_json::Deserializer::from_str(json).into_iter::<Value>().next()?.ok()?;
+        v["jobDetail"]["data"]["job"]["description"].as_str().map(String::from)
+    };
+    from_ld.or_else(from_page).map(|d| strip_html(&d)).filter(|d| !d.is_empty())
+}
+
+/// The part that matters for scoring: skip "Who We Are" and start at "What You'll Do"
+fn bcg_summary(text: &str) -> String {
+    let start = Regex::new(r"(?i)what you.{1,8}ll do").unwrap().find(text).map_or(0, |m| m.start());
+    text[start..].chars().take(1500).collect()
+}
+
+/// Exact title and place from the page's description tag:
+/// "Apply for AI Tech Consultant - Amsterdam | BCG Platinion job with BCG in Amsterdam, Netherlands. Technology and Engineering at BCG"
+fn bcg_title_place(html: &str) -> Option<(String, String)> {
+    let c = Regex::new(r"Apply for ([^<>\x22]+?) job with BCG in ([^<>\x22]+?)(?:\.\s+[^.<>\x22]* at BCG)?\.?\s*\x22").unwrap().captures(html)?;
+    Some((strip_html(&c[1]), strip_html(&c[2])))
+}
+
+async fn get_page(http: &reqwest::Client, url: &str) -> Result<String> {
+    let res = http.get(url).timeout(StdDuration::from_secs(30)).send().await?.error_for_status()?;
+    Ok(res.text().await?)
+}
+
+/// BCG careers site. Every matching job still in the sitemap is returned, so known ones stay marked as open;
+/// only new ones have their page opened. The page can claim a job "has been filled" while it's still open
+/// (that text is a placeholder until its script runs), so being in the sitemap is what counts as open.
+/// The flag is false when the sitemap couldn't be read in full: a missing job may then still be open.
+async fn bcg(http: &reqwest::Client, cfg: &BcgConfig, known: &HashSet<String>) -> (Vec<Job>, bool) {
+    let index = match get_page(http, &cfg.sitemap).await {
+        Ok(x) => x,
+        Err(e) => {
+            println!("  BCG: sitemap failed: {e}");
+            return (vec![], false);
+        }
+    };
+    // The index points to more sitemaps; a plain sitemap holds the jobs itself
+    let mut complete = true;
+    let mut locs = vec![];
+    if index.contains("<sitemapindex") {
+        for sm in sitemap_locs(&index) {
+            match get_page(http, &sm).await {
+                Ok(x) => locs.extend(sitemap_locs(&x)),
+                Err(e) => {
+                    println!("  BCG: {sm} failed: {e}");
+                    complete = false;
+                }
+            }
+            tokio::time::sleep(StdDuration::from_millis(800)).await;
+        }
+    } else {
+        locs = sitemap_locs(&index);
+    }
+    let total = locs.iter().filter(|u| u.contains("/job/")).count();
+    let mut seen = HashSet::new();
+    let wanted: Vec<String> = locs.into_iter().filter(|u| bcg_wanted(u, cfg) && seen.insert(u.clone())).collect();
+    let (mut out, mut opened, mut full, mut later) = (vec![], 0, 0, 0);
+    for url in &wanted {
+        let slug = bcg_slug_title(url).unwrap_or_default();
+        let is_known = known.contains(&job_id(url));
+        let (mut title, mut place, mut summary) = (slug, String::new(), String::new());
+        if !is_known {
+            if opened >= cfg.max_details {
+                later += 1;
+                continue;
+            }
+            opened += 1;
+            match get_page(http, url).await {
+                Ok(html) => {
+                    if let Some((t, p)) = bcg_title_place(&html) {
+                        (title, place) = (t, p);
+                    }
+                    if let Some(d) = bcg_description(&html) {
+                        full += 1;
+                        summary = bcg_summary(&d);
+                    }
+                }
+                Err(e) => println!("  BCG: {url} failed: {e}"),
+            }
+            tokio::time::sleep(StdDuration::from_millis(800)).await;
+        }
+        let (title, company) = bcg_company(&title);
+        // No posting date: BCG roles stay open for months and the dashboard hides old dates
+        let before = out.len();
+        push_job(&mut out, &title, &company, &place, url, "", "", "", &summary);
+        if out.len() > before {
+            let j = out.last_mut().unwrap();
+            j.source = BCG.into();
+            j.recruiter_email.clear();
+        }
+    }
+    println!("  BCG: {} of {total} open jobs match, {opened} new ({full} with full text, {later} left for next run)", wanted.len());
+    (out, complete && total > 0)
+}
+
+/// Does the job mention at least one of your skills? BCG jobs were already chosen by title.
+fn skill_ok(p: &Profile, j: &Job) -> bool {
+    if !p.require_skill_match || j.source == BCG {
+        return true;
+    }
+    let text = format!("{} {}", j.title, j.summary).to_lowercase();
+    p.core_skills.iter().chain(p.ai_skills.iter()).any(|s| has_word(&text, s))
+}
+
+/// Should a saved job stay on the dashboard? `bcg_read` is false when BCG's sitemap couldn't be read this run:
+/// its jobs then all stay, however long the outage lasts.
+fn keep_job(p: &Profile, j: &Job, today: NaiveDate, bcg_read: bool) -> bool {
+    let day = |days: i64| (today - Duration::days(days)).format("%Y-%m-%d").to_string();
+    if j.source == BCG {
+        return !bcg_read || j.last_seen >= day(BCG_GRACE_DAYS);
+    }
+    (j.first_seen.is_empty() || j.first_seen >= day(p.keep_days))
+        && post_age_days(&j.posted, today).map_or(true, |a| a <= p.max_post_age_days)
+        && skill_ok(p, j)
+}
+
 async fn remotive(http: &reqwest::Client, p: &Profile) -> Vec<Job> {
     let base = env("REMOTIVE_URL").unwrap_or_else(|| "https://remotive.com/api/remote-jobs".into());
     let mut out = vec![];
@@ -1169,6 +1367,14 @@ async fn main() -> Result<()> {
         println!("Workday career sites: {} jobs", wd.len());
         found.extend(wd);
     }
+    let mut bcg_read = true;
+    if let Some(cfg) = &p.bcg {
+        let known: HashSet<String> = db.jobs.iter().filter(|j| j.source == BCG).map(|j| j.id.clone()).collect();
+        let (b, read) = bcg(&http, cfg, &known).await;
+        bcg_read = read;
+        println!("BCG careers site: {} jobs", b.len());
+        found.extend(b);
+    }
     if !p.alert_feeds.is_empty() {
         let fe = alert_feeds(&http, &p).await;
         println!("Alert feeds: {} items", fe.len());
@@ -1180,10 +1386,7 @@ async fn main() -> Result<()> {
     // Drop jobs that mention none of your skills (e.g. building architects, sales, writers)
     if p.require_skill_match {
         let before = found.len();
-        found.retain(|j| {
-            let text = format!("{} {}", j.title, j.summary).to_lowercase();
-            p.core_skills.iter().chain(p.ai_skills.iter()).any(|s| has_word(&text, s))
-        });
+        found.retain(|j| skill_ok(&p, j));
         println!("Match at least one of your skills: {} of {}", found.len(), before);
     }
     let before = found.len();
@@ -1217,6 +1420,10 @@ async fn main() -> Result<()> {
         seen_now.insert(k.clone(), ());
         if let Some(&i) = known_ids.get(&j.id).or_else(|| known_keys.get(&k)) {
             db.jobs[i].last_seen = today.clone();
+            // First found by web search, now confirmed on BCG's own site: keep it for as long as it's listed
+            if j.source == BCG {
+                db.jobs[i].source = j.source;
+            }
         } else {
             fresh.push(j);
         }
@@ -1230,6 +1437,11 @@ async fn main() -> Result<()> {
     // 5. Score new jobs
     for j in fresh.iter_mut() {
         keyword_score(&p, j);
+        // BCG jobs passed your title and place filters: show them even when the AI score is unavailable
+        if j.source == BCG && j.score < p.dashboard_min_score {
+            j.score = p.dashboard_min_score;
+            j.reason = "Matches your BCG title and place filters; not scored by AI yet".into();
+        }
         j.first_seen = today.clone();
         j.last_seen = today.clone();
     }
@@ -1258,16 +1470,8 @@ async fn main() -> Result<()> {
     // 7. Merge, drop old jobs, save
     let new_count = fresh.len();
     db.jobs.extend(fresh);
-    let cutoff = (now - Duration::days(p.keep_days)).format("%Y-%m-%d").to_string();
     let max_age = p.max_post_age_days;
-    db.jobs.retain(|j| {
-        (j.first_seen.is_empty() || j.first_seen >= cutoff)
-            && post_age_days(&j.posted, today_d).map_or(true, |a| a <= max_age)
-            && (!p.require_skill_match || {
-                let text = format!("{} {}", j.title, j.summary).to_lowercase();
-                p.core_skills.iter().chain(p.ai_skills.iter()).any(|s| has_word(&text, s))
-            })
-    });
+    db.jobs.retain(|j| keep_job(&p, j, today_d, bcg_read));
     // Tidy titles and dates of jobs saved by earlier versions
     for j in db.jobs.iter_mut() {
         let (t, c) = tidy_title(&j.title, &j.company);
@@ -1355,6 +1559,72 @@ mod tests {
         assert!(!has_word(text, "intern"));
         assert!(has_word("ml intern wanted", "intern"));
         assert!(has_word("needs 10+ years", "10+ years"));
+    }
+    fn bcg_cfg() -> BcgConfig {
+        serde_json::from_value(json!({
+            "places": ["amsterdam", "netherlands"],
+            "titles": ["ai", "genai", "data", "machine learning", "analytics"],
+            "skip_titles": ["internship", "visiting", "graduates", "erp", "sap", "blockchain"]
+        }))
+        .unwrap()
+    }
+    #[test]
+    fn bcg_links() {
+        let xml = "<urlset><url><loc>https://careers.bcg.com/global/en/job/52234/AI-Tech-Consultant-Amsterdam-BCG-Platinion</loc><lastmod>2026-11-24</lastmod></url>\n<url><loc> https://x.com/a?b=1&amp;c=2 </loc></url></urlset>";
+        assert_eq!(
+            sitemap_locs(xml),
+            vec!["https://careers.bcg.com/global/en/job/52234/AI-Tech-Consultant-Amsterdam-BCG-Platinion", "https://x.com/a?b=1&c=2"]
+        );
+        let cfg = bcg_cfg();
+        let want = |path: &str| bcg_wanted(&format!("https://careers.bcg.com/global/en/{path}"), &cfg);
+        assert!(want("job/52234/AI-Tech-Consultant-Amsterdam-BCG-Platinion"));
+        assert!(want("job/54588/AI-Tech-Consultant-GenAI-Amsterdam-BCG-Platinion"));
+        assert!(want("job/56303/Forward-Deployed-AI-Engineer-Netherlands-BCG-X"));
+        assert!(!want("job/57294/Forward-Deployed-AI-Engineer-Internship-Netherlands-BCG-X"));
+        assert!(!want("job/38057/AI-Tech-Associate-Graduates-2027-Amsterdam-BCG-Platinion"));
+        assert!(!want("job/55612/-Senior-AI-Tech-Architect-Blockchain-Amsterdam-BCG-Platinion"));
+        assert!(!want("job/59093/Associate-Netherlands")); // no AI or data word in the title
+        assert!(!want("job/777/Senior-AI-Tech-Consultant-Warsaw-BCG-Platinion"));
+        assert!(!want("locations/the-netherlands"));
+    }
+    #[test]
+    fn bcg_pages() {
+        let html = r#"<meta property="og:description" content="Apply for AI Tech Consultant - Amsterdam | BCG Platinion job with BCG in Amsterdam, Netherlands."/>We're sorry… the job you are trying to apply for has been filled."#;
+        let (title, place) = bcg_title_place(html).unwrap();
+        assert_eq!(place, "Amsterdam, Netherlands");
+        let place = |text: &str| bcg_title_place(&format!(r#"content="Apply for X job with BCG in {text}"/>"#)).unwrap().1;
+        assert_eq!(place("Amsterdam, Netherlands. Technology and Engineering at BCG"), "Amsterdam, Netherlands");
+        assert_eq!(place("St. Louis, United States. Consulting at BCG"), "St. Louis, United States");
+        assert_eq!(bcg_company(&title), ("AI Tech Consultant - Amsterdam".into(), "BCG Platinion".into()));
+        assert_eq!(bcg_company("Forward Deployed AI Engineer, Netherlands - BCG X"), ("Forward Deployed AI Engineer, Netherlands".into(), "BCG X".into()));
+        assert_eq!(bcg_company("Consultant, Netherlands"), ("Consultant, Netherlands".into(), "BCG".into()));
+        assert_eq!(bcg_description(html), None);
+        let ld = r#"<script type="application/ld+json">{"@graph":[{"@type":"JobPosting","description":"<p>Who We Are</p><p>What You'll Do</p><p>Build LLM apps</p>"}]}</script>"#;
+        assert_eq!(bcg_summary(&bcg_description(ld).unwrap()), "What You'll Do Build LLM apps");
+        let page = r#"<script>phApp.ddo = {"jobDetail":{"data":{"job":{"description":"<b>Python</b> and RAG"}}}}; phApp.x = {};</script>"#;
+        assert_eq!(bcg_description(page).unwrap(), "Python and RAG");
+    }
+    #[test]
+    fn bcg_stays_while_listed() {
+        let mut p: Profile = serde_json::from_str(include_str!("../../profile.json")).unwrap();
+        // Fixed values, so editing profile.json can't break this test
+        (p.keep_days, p.max_post_age_days, p.require_skill_match) = (10, 10, true);
+        (p.core_skills, p.ai_skills) = (vec!["python".into()], vec!["llm".into()]);
+        let today = NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
+        let job = |source: &str, title: &str, first: &str, last: &str| Job {
+            source: source.into(), title: title.into(), first_seen: first.into(), last_seen: last.into(), ..Default::default()
+        };
+        // Names none of my skills and was found weeks ago, but BCG still lists it
+        assert!(keep_job(&p, &job(BCG, "AI Tech Consultant", "2026-11-01", "2026-12-27"), today, true));
+        assert!(keep_job(&p, &job(BCG, "AI Tech Consultant", "2026-11-01", "2026-12-24"), today, true));
+        assert!(!keep_job(&p, &job(BCG, "AI Tech Consultant", "2026-12-20", "2026-12-23"), today, true));
+        // BCG's sitemap couldn't be read: nothing is removed, however old last_seen is
+        assert!(keep_job(&p, &job(BCG, "AI Tech Consultant", "2026-11-01", "2026-12-01"), today, false));
+        assert!(!keep_job(&p, &job("LinkedIn", "LLM Engineer", "2026-12-01", "2026-12-27"), today, false));
+        // Other sources keep the old rules
+        assert!(!keep_job(&p, &job("LinkedIn", "AI Tech Consultant", "2026-12-26", "2026-12-27"), today, true));
+        assert!(keep_job(&p, &job("LinkedIn", "LLM Engineer", "2026-12-26", "2026-12-27"), today, true));
+        assert!(!keep_job(&p, &job("LinkedIn", "LLM Engineer", "2026-12-01", "2026-12-27"), today, true));
     }
     #[test]
     fn workday_urls() {
