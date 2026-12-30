@@ -33,7 +33,10 @@
     "site:mycareersfuture.gov.sg machine learning engineer LLM",
     "site:sg.indeed.com senior machine learning engineer GenAI",
     "site:jobstreet.com.sg AI engineer LLM RAG",
-    "site:iamexpat.nl/career/jobs-netherlands English AI engineer OR machine learning OR data scientist"
+    "site:iamexpat.nl/career/jobs-netherlands English AI engineer OR machine learning OR data scientist",
+    "site:schwabjobs.com Hyderabad AI engineer OR machine learning OR data scientist",
+    "site:careers.zurich.com Hyderabad OR Singapore AI engineer OR data scientist",
+    "site:careers.phenom.com India machine learning OR AI engineer"
   ],
   "searches_per_run": 2,
   "alert_feeds": [
@@ -72,7 +75,9 @@
     { "company": "Roche", "url": "https://roche.wd3.myworkdayjobs.com/roche-ext" },
     { "company": "SEI", "url": "https://seic.wd1.myworkdayjobs.com/SEI_Global_Services" },
     { "company": "Guidehouse", "url": "https://guidehouse.wd1.myworkdayjobs.com/External" },
-    { "company": "LPL Financial", "url": "https://lplfinancial.wd1.myworkdayjobs.com/India_Ext" }
+    { "company": "LPL Financial", "url": "https://lplfinancial.wd1.myworkdayjobs.com/India_Ext" },
+    { "company": "U.S. Bank", "url": "https://usbank.wd1.myworkdayjobs.com/US_Bank_Careers" },
+    { "company": "JLL", "url": "https://jll.wd1.myworkdayjobs.com/jllcareers" }
   ],
   "workday_searches": ["machine learning", "data scientist", "generative ai", "llm"],
   "bcg": {
