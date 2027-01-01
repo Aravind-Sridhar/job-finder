@@ -139,6 +139,9 @@ struct Job {
     posted: String,
     #[serde(default)]
     summary: String,
+    /// Passed the skill check on its title or full description, even if the shortened summary names no skill
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    skill_match: bool,
     #[serde(default)]
     salary: String,
     #[serde(default)]
@@ -937,12 +940,14 @@ async fn workday(http: &reqwest::Client, p: &Profile, known: &HashSet<String>) -
                 continue;
             }
             let posted = info["startDate"].as_str().filter(|d| d.len() >= 10).map(String::from).unwrap_or(posted);
-            let summary: String = strip_html(info["jobDescription"].as_str().unwrap_or("")).chars().take(1500).collect();
+            let text = strip_html(info["jobDescription"].as_str().unwrap_or(""));
+            let summary: String = text.chars().take(1500).collect();
             let url = info["externalUrl"].as_str().filter(|u| u.starts_with("http")).map(String::from).unwrap_or(url);
             // No recruiter email here: Workday descriptions only carry generic HR / accommodation addresses
             push_job(&mut out, info["title"].as_str().unwrap_or(&title), &company, &location, &url, &posted, "", "", &summary);
             if let Some(j) = out.last_mut() {
                 j.source = "Workday".into();
+                j.skill_match = workday_skill_match(p, &j.title, &text);
                 j.recruiter_email.clear();
             }
             n += 1;
@@ -1104,13 +1109,25 @@ async fn bcg(http: &reqwest::Client, cfg: &BcgConfig, known: &HashSet<String>) -
     (out, complete && total > 0)
 }
 
+fn names_skill(p: &Profile, text: &str) -> bool {
+    let text = text.to_lowercase();
+    p.core_skills.iter().chain(p.ai_skills.iter()).any(|s| has_word(&text, s))
+}
+
+/// Workday descriptions often open with a long company introduction, so check all of the text, and accept
+/// AI or ML in the title. One skill somewhere in a long text says little ("GCP" is also Good Clinical Practice,
+/// and company blurbs mention machine learning), so it takes at least 3 different ones.
+fn workday_skill_match(p: &Profile, title: &str, description: &str) -> bool {
+    let t = title.to_lowercase();
+    let d = description.to_lowercase();
+    has_word(&t, "ai")
+        || has_word(&t, "ml")
+        || p.core_skills.iter().chain(p.ai_skills.iter()).filter(|s| has_word(&d, s)).count() >= 3
+}
+
 /// Does the job mention at least one of your skills? BCG jobs were already chosen by title.
 fn skill_ok(p: &Profile, j: &Job) -> bool {
-    if !p.require_skill_match || j.source == BCG {
-        return true;
-    }
-    let text = format!("{} {}", j.title, j.summary).to_lowercase();
-    p.core_skills.iter().chain(p.ai_skills.iter()).any(|s| has_word(&text, s))
+    !p.require_skill_match || j.source == BCG || j.skill_match || names_skill(p, &format!("{} {}", j.title, j.summary))
 }
 
 /// Should a saved job stay on the dashboard? `bcg_read` is false when BCG's sitemap couldn't be read this run:
@@ -1625,6 +1642,26 @@ mod tests {
         assert!(!keep_job(&p, &job("LinkedIn", "AI Tech Consultant", "2026-12-26", "2026-12-27"), today, true));
         assert!(keep_job(&p, &job("LinkedIn", "LLM Engineer", "2026-12-26", "2026-12-27"), today, true));
         assert!(!keep_job(&p, &job("LinkedIn", "LLM Engineer", "2026-12-01", "2026-12-27"), today, true));
+    }
+    #[test]
+    fn workday_skills() {
+        let mut p: Profile = serde_json::from_str(include_str!("../../profile.json")).unwrap();
+        (p.require_skill_match, p.core_skills, p.ai_skills) = (true, vec!["python".into(), "gcp".into()], vec!["llm".into()]);
+        let intro = "About the company. ".repeat(100); // longer than the saved summary
+        assert!(workday_skill_match(&p, "AI/ML Engineer 3", &intro));
+        assert!(workday_skill_match(&p, "Senior Data AI Lead Engineer - Vice President", &intro));
+        assert!(workday_skill_match(&p, "Software Engineer", &format!("{intro} You know Python, LLM tools and GCP.")));
+        assert!(!workday_skill_match(&p, "Document Coordinator", &format!("{intro} Follows SOPs and GCP. GCP training.")));
+        assert!(!workday_skill_match(&p, "Applications Engineer", &intro));
+        assert!(!workday_skill_match(&p, "Maintenance Engineer", "HTML and email")); // "ai" and "ml" inside words
+
+        // The result is saved with the job, so later runs keep it too
+        let mut j = Job { title: "Software Engineer".into(), summary: intro, ..Default::default() };
+        assert!(!skill_ok(&p, &j));
+        assert!(!serde_json::to_string(&j).unwrap().contains("skill_match"));
+        j.skill_match = true;
+        let j: Job = serde_json::from_str(&serde_json::to_string(&j).unwrap()).unwrap();
+        assert!(skill_ok(&p, &j));
     }
     #[test]
     fn workday_urls() {

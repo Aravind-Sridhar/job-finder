@@ -36,7 +36,11 @@
     "site:iamexpat.nl/career/jobs-netherlands English AI engineer OR machine learning OR data scientist",
     "site:schwabjobs.com Hyderabad AI engineer OR machine learning OR data scientist",
     "site:careers.zurich.com Hyderabad OR Singapore AI engineer OR data scientist",
-    "site:careers.phenom.com India machine learning OR AI engineer"
+    "site:careers.phenom.com India machine learning OR AI engineer",
+    "site:careers.unitedhealthgroup.com Chennai OR Bangalore OR Hyderabad AI ML engineer OR data scientist",
+    "site:careers.ford.com Chennai AI engineer OR machine learning OR data scientist",
+    "American Express careers Chennai AI engineer OR machine learning",
+    "site:careers.fedex.com Chennai OR Hyderabad data scientist OR machine learning"
   ],
   "searches_per_run": 2,
   "alert_feeds": [
@@ -77,7 +81,12 @@
     { "company": "Guidehouse", "url": "https://guidehouse.wd1.myworkdayjobs.com/External" },
     { "company": "LPL Financial", "url": "https://lplfinancial.wd1.myworkdayjobs.com/India_Ext" },
     { "company": "U.S. Bank", "url": "https://usbank.wd1.myworkdayjobs.com/US_Bank_Careers" },
-    { "company": "JLL", "url": "https://jll.wd1.myworkdayjobs.com/jllcareers" }
+    { "company": "JLL", "url": "https://jll.wd1.myworkdayjobs.com/jllcareers" },
+    { "company": "Citi", "url": "https://citi.wd5.myworkdayjobs.com/2", "locations": ["dlf cybercity 12b"] },
+    { "company": "Walmart", "url": "https://walmart.wd504.myworkdayjobs.com/WalmartExternal" },
+    { "company": "ZEISS", "url": "https://zeissgroup.wd3.myworkdayjobs.com/External" },
+    { "company": "Wolters Kluwer", "url": "https://wk.wd3.myworkdayjobs.com/External" },
+    { "company": "Illumina", "url": "https://illumina.wd1.myworkdayjobs.com/illumina-careers" }
   ],
   "workday_searches": ["machine learning", "data scientist", "generative ai", "llm"],
   "bcg": {

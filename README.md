@@ -113,7 +113,7 @@ Every run, the agent reads the public sitemap of careers.bcg.com, which lists al
 - `max_details` (default **12**) limits how many new job pages are opened per run. Remove the `bcg` block to switch this source off.
 
 ## Only relevant jobs
-`require_skill_match: true` drops any job whose title and summary mention none of your `core_skills` or `ai_skills`. This removes results like building architects, interior designers, sales and writing jobs. Set it to `false` to keep everything.
+`require_skill_match: true` drops any job whose title and summary mention none of your `core_skills` or `ai_skills`. This removes results like building architects, interior designers, sales and writing jobs. Workday jobs also pass with AI or ML in the title, or with at least 3 of your skills anywhere in the full description. Set it to `false` to keep everything.
 
 ## Only recent jobs
 - `max_post_age_days` (default **10**) in `profile.json`: jobs posted earlier are dropped, both new ones and ones already on the dashboard. "3 days ago" style dates are turned into real dates.
